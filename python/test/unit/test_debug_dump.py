@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 from contextlib import contextmanager
 
 import pytest
@@ -73,3 +76,36 @@ def test_version_info(device, tmp_path, fresh_knobs):
     assert "!llvm.ident = !{" in llir
     assert '!{!"Triton version ' in llir
     assert '!{!"LLVM version ' in llir
+
+
+def test_mlir_dump_path_directory_fallback(device, tmp_path, fresh_triton_cache):
+    # Regression test for #6548: MLIR_DUMP_PATH pointing to a directory must
+    # not crash; it falls back to stderr with a warning.
+    script = r'''
+import torch
+import triton
+import triton.language as tl
+
+N = 128
+x = torch.zeros(N, device="{device}")
+grid = lambda META: (triton.cdiv(N, META["BLOCK_SIZE"]), )
+
+@triton.jit
+def _kernel(ptr, n, BLOCK_SIZE: tl.constexpr):
+    off = tl.program_id(0) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
+    v = tl.load(ptr + off, mask=off < n)
+    tl.store(ptr + off, v, mask=off < n)
+
+_kernel[grid](x, N, BLOCK_SIZE=32)
+'''.format(device=device)
+
+    env = os.environ.copy()
+    env["MLIR_ENABLE_DUMP"] = "1"
+    env["MLIR_DUMP_PATH"] = str(tmp_path)
+    script_path = tmp_path / "jit_dump_script.py"
+    script_path.write_text(script)
+    proc = subprocess.run([sys.executable, str(script_path)], env=env,
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, f"stderr:\n{proc.stderr}\nstdout:\n{proc.stdout}"
+    assert "could not be opened for writing" in proc.stderr
+    assert "IR Dump Before" in proc.stderr

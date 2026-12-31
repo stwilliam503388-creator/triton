@@ -7,11 +7,17 @@
 
 namespace mlir::triton::tools {
 
-inline llvm::raw_fd_ostream &mlirDumps() {
+inline llvm::raw_ostream &mlirDumps() {
   std::error_code EC;
   static llvm::raw_fd_ostream S(getStrEnv("MLIR_DUMP_PATH"), EC,
                                 llvm::sys::fs::CD_CreateAlways);
-  assert(!EC && "failed to open MLIR_DUMP_PATH");
+  static std::error_code OpenEC = EC; // Captured on first (and only) open.
+  if (OpenEC) {
+    llvm::errs() << "warning: MLIR_DUMP_PATH '" << getStrEnv("MLIR_DUMP_PATH")
+                 << "' could not be opened for writing (" << OpenEC.message()
+                 << "); dumping to stderr instead\n";
+    return llvm::dbgs();
+  }
   return S;
 }
 
